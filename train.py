@@ -13,6 +13,7 @@ import nltk
 
 # NLTK 다운로드 (토큰화를 위해 필요)
 nltk.download('punkt')
+nltk.download('punkt_tab')
 
 # ==========================================
 # 1. Configuration (설정)
