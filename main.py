@@ -31,7 +31,7 @@ def load_vocab(transform):
 # ==========================================
 # [기능 1] 학습 모드 (Train)
 # ==========================================
-def train_mode(transform, vocab):
+def train_mode(transform, vocab, experiment_tag):
     print("\n" + "="*30)
     print(f"🚀 [학습 모드] 시작 (Epochs: {Config.num_epochs})")
     print("="*30)
@@ -81,15 +81,17 @@ def train_mode(transform, vocab):
     print("\n💾 모델 저장 중...")
     if not os.path.exists(Config.OUTPUT_DIR):
         os.makedirs(Config.OUTPUT_DIR)
-    
-    torch.save(encoder.state_dict(), os.path.join(Config.OUTPUT_DIR, "encoder_final.pth"))
-    torch.save(decoder.state_dict(), os.path.join(Config.OUTPUT_DIR, "decoder_final.pth"))
-    print(f"✅ 저장 완료: {Config.OUTPUT_DIR} 폴더")
+
+    enc_name = f"encoder_{experiment_tag}.pth"
+    dec_name = f"decoder_{experiment_tag}.pth"
+    torch.save(encoder.state_dict(), os.path.join(Config.OUTPUT_DIR, enc_name))
+    torch.save(decoder.state_dict(), os.path.join(Config.OUTPUT_DIR, dec_name))
+    print(f"✅ 저장 완료: {Config.OUTPUT_DIR} 폴더 | 파일명: {enc_name}, {dec_name}")
 
 # ==========================================
 # [기능 2] 평가 모드 (Evaluate)
 # ==========================================
-def eval_mode(transform, vocab):
+def eval_mode(transform, vocab, experiment_tag):
     print("\n" + "="*30)
     print("🧐 [평가 모드] 시작")
     print("="*30)
@@ -99,8 +101,8 @@ def eval_mode(transform, vocab):
     encoder.to(device)
     decoder.to(device)
 
-    encoder_path = os.path.join(Config.OUTPUT_DIR, "encoder_final.pth")
-    decoder_path = os.path.join(Config.OUTPUT_DIR, "decoder_final.pth")
+    encoder_path = os.path.join(Config.OUTPUT_DIR, f"encoder_{experiment_tag}.pth")
+    decoder_path = os.path.join(Config.OUTPUT_DIR, f"decoder_{experiment_tag}.pth")
 
     if not os.path.exists(encoder_path) or not os.path.exists(decoder_path):
         print(f"❌ 오류: 저장된 모델 파일이 없습니다! ({Config.OUTPUT_DIR})")
@@ -145,7 +147,7 @@ def eval_mode(transform, vocab):
         os.makedirs(Config.RESULT_DIR)
     
     results_df = pd.DataFrame(list(final_hyp.items()), columns=['filename', 'caption'])
-    results_df.to_csv(os.path.join(Config.RESULT_DIR, "generated.csv"), index=False)
+    results_df.to_csv(os.path.join(Config.RESULT_DIR, f"generated_{experiment_tag}.csv"), index=False)
 
     bleu4, meteor, cider_d = compute_metrics(final_ref, final_hyp)
     
@@ -155,7 +157,7 @@ def eval_mode(transform, vocab):
     print(f" METEOR  : {meteor:.4f}")
     print(f" CIDEr-D : {cider_d:.4f}")
     print("="*40)
-    print(f"📄 생성된 캡션 저장됨: {os.path.join(Config.RESULT_DIR, 'generated.csv')}")
+    print(f"📄 생성된 캡션 저장됨: {os.path.join(Config.RESULT_DIR, f'generated_{experiment_tag}.csv')}")
 
 # ==========================================
 # [메인] 메뉴 선택창
@@ -183,15 +185,17 @@ def main():
             # 학습 후 평가를 위해 Vocab을 로드해서 넘겨주는 방식이 더 안전함
             # 여기서는 편의상 load_vocab을 호출해 Vocab 객체를 확보
             vocab = load_vocab(transform)
-            train_mode(transform, vocab)
+            experiment_tag = input("실험 이름 입력 (예: baseline1)").strip() or "final"
+            train_mode(transform, vocab, experiment_tag)
             
             sub_choice = input("\n바로 평가(Evaluate)를 진행할까요? (y/n): ").lower()
             if sub_choice == 'y':
-                eval_mode(transform, vocab)
+                eval_mode(transform, vocab, experiment_tag)
 
         elif choice == '2':
             vocab = load_vocab(transform)
-            eval_mode(transform, vocab)
+            experiment_tag = input("불러올 실험 이름 입력 (예: baseline1)").strip() or "final"
+            eval_mode(transform, vocab, experiment_tag)
 
         elif choice == '3':
             print("프로그램을 종료합니다. 고생하셨습니다! 👋")
