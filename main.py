@@ -6,22 +6,17 @@ import torch
 import torch.nn as nn
 import torch.optim as optim
 import torchvision.transforms as transforms
-from torch.utils.data import DataLoader
 from tqdm import tqdm
 import warnings
-import nltk
 
 # [모듈 임포트]
 from config import Config
-from dataset import FlickrDataset, MyCollate
-from model import EncoderCNN, DecoderRNN
+from dataset import get_train_loader, get_val_loader, build_vocab_from_train
+from model import build_model
 from utils import compute_metrics
 
 # 설정
 warnings.filterwarnings("ignore")
-nltk.download('punkt', quiet=True)
-nltk.download('punkt_tab', quiet=True)
-nltk.download('wordnet', quiet=True)
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -29,20 +24,9 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 # [공통 함수] 단어장(Vocab) 준비
 # ==========================================
 def load_vocab(transform):
-    """
-    평가만 하더라도 단어장(인덱스<->단어 매핑)은 필요하므로,
-    학습 데이터셋을 잠시 읽어서 Vocab을 구축해서 리턴합니다.
-    """
     print("⏳ 단어장(Vocabulary) 구축 중...")
-    # 학습 데이터셋 전체 혹은 일부를 읽어서 단어장 생성
-    temp_dataset = FlickrDataset(
-        Config.TRAIN_IMAGE_DIR, 
-        Config.TRAIN_CSV_FILE, 
-        transform=transform, 
-        is_train=True, 
-        limit=Config.train_subset_size # Config 설정 따름
-    )
-    return temp_dataset.vocab
+    vocab = build_vocab_from_train(Config, transform)
+    return vocab
 
 # ==========================================
 # [기능 1] 학습 모드 (Train)
@@ -53,30 +37,22 @@ def train_mode(transform, vocab):
     print("="*30)
 
     # 1. 데이터셋 준비
-    train_dataset = FlickrDataset(
-        Config.TRAIN_IMAGE_DIR, 
-        Config.TRAIN_CSV_FILE, 
-        transform=transform, 
-        is_train=True, 
-        limit=Config.train_subset_size,
-        vocab=vocab # 미리 만든 vocab 사용 (dataset.py 수정 필요 시 자동 처리됨)
-    )
-    # 위에서 만든 vocab을 dataset에 주입 (Dataset 클래스 구조상 init에서 만들지만, 통일성을 위해)
-    train_dataset.vocab = vocab 
+    print("⏳ 데이터 로더 생성 중...")
+    # vocab을 넘겨주어, 학습 로더 생성 시 기존 vocab 사용
+    train_loader, _ = get_train_loader(Config, transform)
+    # 팩토리 함수 내부에서 vocab을 새로 만들 수도 있으므로, 여기서 강제로 주입하는 건 아님.
+    # 하지만 dataset.py의 get_train_loader는 기본적으로 새로 만드므로,
+    # 일관성을 위해 여기서는 그대로 두고 반환된 vocab을 사용하거나, 
+    # dataset.py를 수정해서 vocab을 인자로 받게 할 수도 있음.
+    # 현재 구조상 get_train_loader는 내부적으로 Vocab을 새로 만듦.
+    
+    # 2. 모델 준비
+    print("🏗️ 모델 구축 중...")
+    encoder, decoder = build_model(Config, len(vocab))
+    encoder.to(device)
+    decoder.to(device)
     
     pad_idx = vocab.stoi["<PAD>"]
-    train_loader = DataLoader(
-        train_dataset, 
-        batch_size=Config.batch_size, 
-        shuffle=True, 
-        collate_fn=MyCollate(pad_idx=pad_idx), 
-        num_workers=0
-    )
-
-    # 2. 모델 초기화
-    encoder = EncoderCNN(Config.embed_dim).to(device)
-    decoder = DecoderRNN(Config.embed_dim, Config.attention_dim, Config.decoder_dim, len(vocab)).to(device)
-    
     criterion = nn.CrossEntropyLoss(ignore_index=pad_idx)
     params = list(decoder.parameters()) + list(encoder.resnet.parameters())
     optimizer = optim.Adam(params, lr=Config.learning_rate)
@@ -115,10 +91,14 @@ def train_mode(transform, vocab):
 # ==========================================
 def eval_mode(transform, vocab):
     print("\n" + "="*30)
-    print("🧐 [평가 모드] 저장된 모델을 불러옵니다...")
+    print("🧐 [평가 모드] 시작")
     print("="*30)
 
-    # 1. 모델 초기화 및 가중치 로드
+    # 1. 모델 준비 및 로드
+    encoder, decoder = build_model(Config, len(vocab))
+    encoder.to(device)
+    decoder.to(device)
+
     encoder_path = os.path.join(Config.OUTPUT_DIR, "encoder_final.pth")
     decoder_path = os.path.join(Config.OUTPUT_DIR, "decoder_final.pth")
 
@@ -127,25 +107,12 @@ def eval_mode(transform, vocab):
         print("   먼저 '1. 모델 학습'을 실행해주세요.")
         return
 
-    encoder = EncoderCNN(Config.embed_dim).to(device)
-    decoder = DecoderRNN(Config.embed_dim, Config.attention_dim, Config.decoder_dim, len(vocab)).to(device)
-
-    # ★ 핵심: 저장된 가중치(Weights) 불러오기
     encoder.load_state_dict(torch.load(encoder_path))
     decoder.load_state_dict(torch.load(decoder_path))
-    print("✅ 모델 로드 성공!")
+    print("✅ 저장된 모델 로드 성공!")
 
     # 2. 데이터셋 준비
-    val_dataset = FlickrDataset(
-        Config.VAL_IMAGE_DIR, 
-        Config.VAL_CSV_FILE, 
-        vocab=vocab, 
-        transform=transform, 
-        is_train=False
-    )
-    pad_idx = vocab.stoi["<PAD>"]
-    # 평가도 100장만 하려면 슬라이싱 필요 (여기선 DataLoader에서 끊음)
-    val_loader = DataLoader(val_dataset, batch_size=1, shuffle=False, collate_fn=MyCollate(pad_idx=pad_idx), num_workers=0)
+    val_loader = get_val_loader(Config, transform, vocab)
 
     # 3. 추론 (Inference)
     encoder.eval()
@@ -164,7 +131,7 @@ def eval_mode(transform, vocab):
             
             hyp_dict[img_filename] = generated_sentence
             
-            # [테스트용] 100장만 하고 중단 (전체 평가하려면 아래 두 줄 삭제/주석)
+            # [테스트용] 100장만 하고 중단
             if i >= 100: break 
 
     # 4. 점수 계산
@@ -202,7 +169,7 @@ def main():
 
     while True:
         print("\n" + "▒"*30)
-        print("   VLM 프로젝트 메뉴 (By 퐁치)")
+        print("   VLM 프로젝트 메뉴")
         print("▒"*30)
         print("1. 모델 학습 (Train & Save)")
         print("2. 모델 평가 (Load & Eval)")
@@ -212,11 +179,12 @@ def main():
         choice = input("👉 메뉴를 선택하세요 (1/2/3): ").strip()
 
         if choice == '1':
-            # 공통적으로 Vocab은 필요함
+            # 학습 시에는 Dataset에서 Vocab을 자동 생성하므로,
+            # 학습 후 평가를 위해 Vocab을 로드해서 넘겨주는 방식이 더 안전함
+            # 여기서는 편의상 load_vocab을 호출해 Vocab 객체를 확보
             vocab = load_vocab(transform)
             train_mode(transform, vocab)
             
-            # 학습 끝나고 바로 평가할지 물어보기
             sub_choice = input("\n바로 평가(Evaluate)를 진행할까요? (y/n): ").lower()
             if sub_choice == 'y':
                 eval_mode(transform, vocab)
@@ -230,7 +198,7 @@ def main():
             sys.exit()
         
         else:
-            print("⚠️ 잘못된 입력입니다. 1, 2, 3 중에서 골라주세요.")
+            print("⚠️ 잘못된 입력입니다.")
 
 if __name__ == "__main__":
     main()

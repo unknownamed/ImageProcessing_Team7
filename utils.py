@@ -1,7 +1,11 @@
 # utils.py
+import nltk
 from nltk.translate.bleu_score import corpus_bleu, SmoothingFunction
 from nltk.translate.meteor_score import meteor_score
 from pycocoevalcap.cider.cider import Cider
+
+# [위치 이동됨] METEOR 평가에 필요한 데이터 다운로드
+nltk.download('wordnet', quiet=True)
 
 def compute_metrics(ref_dict, hyp_dict):
     print("\n[평가 시작] 평가지표 계산 중... (잠시만 기다려주세요)")

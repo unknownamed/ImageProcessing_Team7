@@ -2,10 +2,14 @@
 import os
 import pandas as pd
 import torch
-from torch.utils.data import Dataset
+from torch.utils.data import Dataset, DataLoader
 from PIL import Image
 from collections import Counter
 import nltk
+
+# [위치 이동됨] 토큰화에 필요한 데이터 다운로드
+nltk.download('punkt', quiet=True)
+nltk.download('punkt_tab', quiet=True)
 
 class Vocabulary:
     def __init__(self, freq_threshold=5):
@@ -36,7 +40,6 @@ class FlickrDataset(Dataset):
         self.root_dir = root_dir
         self.df = pd.read_csv(captions_file)
         
-        # [데이터 자르기] limit이 설정되어 있으면 그 개수만큼만 사용
         if limit is not None:
             self.df = self.df.iloc[:limit]
             if is_train:
@@ -63,7 +66,6 @@ class FlickrDataset(Dataset):
         try:
             img = Image.open(img_path).convert("RGB")
         except:
-            # 이미지가 없을 경우 흰색 더미 이미지 생성
             img = Image.new('RGB', (224, 224), color='white')
 
         if self.transform is not None:
@@ -86,3 +88,57 @@ class MyCollate:
         targets = torch.nn.utils.rnn.pad_sequence(targets, batch_first=True, padding_value=self.pad_idx)
         img_ids = [item[2] for item in batch]
         return imgs, targets, img_ids
+
+# --------------------------------------------------------
+# [팩토리 함수] Main에서 사용하는 함수들
+# --------------------------------------------------------
+
+def get_train_loader(config, transform):
+    dataset = FlickrDataset(
+        config.TRAIN_IMAGE_DIR, 
+        config.TRAIN_CSV_FILE, 
+        transform=transform, 
+        is_train=True, 
+        limit=config.train_subset_size
+    )
+    
+    pad_idx = dataset.vocab.stoi["<PAD>"]
+    loader = DataLoader(
+        dataset, 
+        batch_size=config.batch_size, 
+        shuffle=True, 
+        collate_fn=MyCollate(pad_idx=pad_idx), 
+        num_workers=0
+    )
+    
+    return loader, dataset.vocab
+
+def get_val_loader(config, transform, vocab):
+    dataset = FlickrDataset(
+        config.VAL_IMAGE_DIR, 
+        config.VAL_CSV_FILE, 
+        vocab=vocab, 
+        transform=transform, 
+        is_train=False
+    )
+    
+    pad_idx = vocab.stoi["<PAD>"]
+    loader = DataLoader(
+        dataset, 
+        batch_size=1, 
+        shuffle=False, 
+        collate_fn=MyCollate(pad_idx=pad_idx), 
+        num_workers=0
+    )
+    
+    return loader
+
+def build_vocab_from_train(config, transform):
+    temp_dataset = FlickrDataset(
+        config.TRAIN_IMAGE_DIR, 
+        config.TRAIN_CSV_FILE, 
+        transform=transform, 
+        is_train=True, 
+        limit=config.train_subset_size
+    )
+    return temp_dataset.vocab

@@ -7,16 +7,15 @@ class EncoderCNN(nn.Module):
     def __init__(self, embed_dim):
         super(EncoderCNN, self).__init__()
         resnet = models.resnet101(pretrained=True)
-        # 마지막 FC layer와 Pooling layer 제거 -> Feature map 유지
         modules = list(resnet.children())[:-2] 
         self.resnet = nn.Sequential(*modules)
         self.adaptive_pool = nn.AdaptiveAvgPool2d((14, 14))
-        self.fine_tune(False) # 초기엔 ResNet 고정
+        self.fine_tune(False)
 
     def forward(self, images):
-        out = self.resnet(images)  # (Batch, 2048, H, W)
-        out = self.adaptive_pool(out) # (Batch, 2048, 14, 14)
-        out = out.permute(0, 2, 3, 1) # (Batch, 14, 14, 2048)
+        out = self.resnet(images) 
+        out = self.adaptive_pool(out) 
+        out = out.permute(0, 2, 3, 1) 
         return out
 
     def fine_tune(self, fine_tune=True):
@@ -69,7 +68,6 @@ class DecoderRNN(nn.Module):
         return h, c
 
     def forward(self, encoder_out, encoded_captions):
-        # 학습용 Forward (Teacher Forcing)
         batch_size = encoder_out.size(0)
         encoder_dim = encoder_out.size(-1)
         vocab_size = self.embedding.num_embeddings
@@ -79,8 +77,6 @@ class DecoderRNN(nn.Module):
 
         embeddings = self.embedding(encoded_captions)
         h, c = self.init_hidden_state(encoder_out)
-
-        # device를 encoder_out에서 가져옴 (전역변수 의존 제거)
         device = encoder_out.device
 
         predictions = torch.zeros(batch_size, seq_len, vocab_size).to(device)
@@ -101,11 +97,10 @@ class DecoderRNN(nn.Module):
         return predictions, alphas
 
     def generate_caption(self, encoder_out, vocab, max_len=20):
-        # 평가용 추론 (Greedy Search)
         batch_size = encoder_out.size(0)
         encoder_dim = encoder_out.size(-1)
         encoder_out = encoder_out.view(batch_size, -1, encoder_dim)
-        device = encoder_out.device # device 자동 감지
+        device = encoder_out.device
         
         h, c = self.init_hidden_state(encoder_out)
         
@@ -131,3 +126,17 @@ class DecoderRNN(nn.Module):
             word_idx = predicted
             
         return [vocab.itos[idx] for idx in captions]
+
+# --------------------------------------------------------
+# [팩토리 함수] Main에서 사용하는 함수
+# --------------------------------------------------------
+def build_model(config, vocab_size):
+    encoder = EncoderCNN(config.embed_dim)
+    decoder = DecoderRNN(
+        embed_dim=config.embed_dim, 
+        attention_dim=config.attention_dim, 
+        decoder_dim=config.decoder_dim, 
+        vocab_size=vocab_size,
+        dropout=config.dropout
+    )
+    return encoder, decoder

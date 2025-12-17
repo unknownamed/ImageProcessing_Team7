@@ -1,6 +1,9 @@
 # config.py
 
 class Config:
+    # [데이터셋 설정]
+    DATASET_TYPE = "Flickr8k" 
+    
     # [경로 설정] 본인 컴퓨터 환경에 맞게 수정 필요
     TRAIN_IMAGE_DIR = "./student_data/data/TRAIN/images"
     TRAIN_CSV_FILE = "./student_data/data/TRAIN/train.csv"
