@@ -20,12 +20,15 @@
 # BaseLine v1 
 기본 모델 구조 (ResNet encoder + Attention)
 ### Exp 0) baseline1
-- 실험 날짜:
-- 실행 장치: 
-- 학습 범위:
-- 결과물:
+- 실험 날짜: 2025.12.17
+- 실행 장치: cuda
+- 학습 범위: FULL
+- 결과물: 
+  - ./saved_models/encoder_baseline1.pth
+  - ./saved_models/decoder_baseline1.pth
+  - ./results/generated_baseline1.csv
 - 결과:
-  - BLEU-4:
-  - METEOR:
-  - CIDEr-D:
-- 비고:
+  - BLEU-4: 0.1228
+  - METEOR: 0.3262
+  - CIDEr-D: 0.7508
+- 비고: FULL 학습 + 평가 소요 시간: 총 1h 33m
