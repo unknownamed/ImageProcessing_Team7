@@ -1,0 +1,204 @@
+# main.py
+import os
+import sys
+import pandas as pd
+import torch
+import torch.nn as nn
+import torch.optim as optim
+import torchvision.transforms as transforms
+from tqdm import tqdm
+import warnings
+
+# [모듈 임포트]
+from config import Config
+from dataset import get_train_loader, get_val_loader, build_vocab_from_train
+from model import build_model
+from utils import compute_metrics
+
+# 설정
+warnings.filterwarnings("ignore")
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+# ==========================================
+# [공통 함수] 단어장(Vocab) 준비
+# ==========================================
+def load_vocab(transform):
+    print("⏳ 단어장(Vocabulary) 구축 중...")
+    vocab = build_vocab_from_train(Config, transform)
+    return vocab
+
+# ==========================================
+# [기능 1] 학습 모드 (Train)
+# ==========================================
+def train_mode(transform, vocab):
+    print("\n" + "="*30)
+    print(f"🚀 [학습 모드] 시작 (Epochs: {Config.num_epochs})")
+    print("="*30)
+
+    # 1. 데이터셋 준비
+    print("⏳ 데이터 로더 생성 중...")
+    # vocab을 넘겨주어, 학습 로더 생성 시 기존 vocab 사용
+    train_loader, _ = get_train_loader(Config, transform)
+    # 팩토리 함수 내부에서 vocab을 새로 만들 수도 있으므로, 여기서 강제로 주입하는 건 아님.
+    # 하지만 dataset.py의 get_train_loader는 기본적으로 새로 만드므로,
+    # 일관성을 위해 여기서는 그대로 두고 반환된 vocab을 사용하거나, 
+    # dataset.py를 수정해서 vocab을 인자로 받게 할 수도 있음.
+    # 현재 구조상 get_train_loader는 내부적으로 Vocab을 새로 만듦.
+    
+    # 2. 모델 준비
+    print("🏗️ 모델 구축 중...")
+    encoder, decoder = build_model(Config, len(vocab))
+    encoder.to(device)
+    decoder.to(device)
+    
+    pad_idx = vocab.stoi["<PAD>"]
+    criterion = nn.CrossEntropyLoss(ignore_index=pad_idx)
+    params = list(decoder.parameters()) + list(encoder.resnet.parameters())
+    optimizer = optim.Adam(params, lr=Config.learning_rate)
+
+    # 3. 학습 루프
+    encoder.train()
+    decoder.train()
+
+    for epoch in range(Config.num_epochs):
+        for idx, (imgs, captions, _) in enumerate(tqdm(train_loader, desc=f"Epoch {epoch+1}")):
+            imgs = imgs.to(device)
+            captions = captions.to(device)
+            
+            optimizer.zero_grad()
+            features = encoder(imgs)
+            outputs, _ = decoder(features, captions)
+            
+            targets = captions[:, 1:]
+            outputs = outputs[:, :-1, :]
+            loss = criterion(outputs.reshape(-1, outputs.shape[2]), targets.reshape(-1))
+            
+            loss.backward()
+            optimizer.step()
+
+    # 4. 모델 저장
+    print("\n💾 모델 저장 중...")
+    if not os.path.exists(Config.OUTPUT_DIR):
+        os.makedirs(Config.OUTPUT_DIR)
+    
+    torch.save(encoder.state_dict(), os.path.join(Config.OUTPUT_DIR, "encoder_final.pth"))
+    torch.save(decoder.state_dict(), os.path.join(Config.OUTPUT_DIR, "decoder_final.pth"))
+    print(f"✅ 저장 완료: {Config.OUTPUT_DIR} 폴더")
+
+# ==========================================
+# [기능 2] 평가 모드 (Evaluate)
+# ==========================================
+def eval_mode(transform, vocab):
+    print("\n" + "="*30)
+    print("🧐 [평가 모드] 시작")
+    print("="*30)
+
+    # 1. 모델 준비 및 로드
+    encoder, decoder = build_model(Config, len(vocab))
+    encoder.to(device)
+    decoder.to(device)
+
+    encoder_path = os.path.join(Config.OUTPUT_DIR, "encoder_final.pth")
+    decoder_path = os.path.join(Config.OUTPUT_DIR, "decoder_final.pth")
+
+    if not os.path.exists(encoder_path) or not os.path.exists(decoder_path):
+        print(f"❌ 오류: 저장된 모델 파일이 없습니다! ({Config.OUTPUT_DIR})")
+        print("   먼저 '1. 모델 학습'을 실행해주세요.")
+        return
+
+    encoder.load_state_dict(torch.load(encoder_path))
+    decoder.load_state_dict(torch.load(decoder_path))
+    print("✅ 저장된 모델 로드 성공!")
+
+    # 2. 데이터셋 준비
+    val_loader = get_val_loader(Config, transform, vocab)
+
+    # 3. 추론 (Inference)
+    encoder.eval()
+    decoder.eval()
+    
+    hyp_dict = {}
+    
+    with torch.no_grad():
+        for i, (img, _, img_id) in enumerate(tqdm(val_loader, desc="캡션 생성 중")):
+            img = img.to(device)
+            img_filename = img_id[0]
+            
+            features = encoder(img)
+            generated_words = decoder.generate_caption(features, vocab)
+            generated_sentence = ' '.join(generated_words)
+            
+            hyp_dict[img_filename] = generated_sentence
+            
+            # [테스트용] 100장만 하고 중단
+            if i >= 100: break 
+
+    # 4. 점수 계산
+    val_df = pd.read_csv(Config.VAL_CSV_FILE)
+    ref_dict = dict(zip(val_df.iloc[:, 0], val_df.iloc[:, 1]))
+    
+    final_ref = {k: ref_dict[k] for k in hyp_dict.keys() if k in ref_dict}
+    final_hyp = {k: v for k, v in hyp_dict.items() if k in ref_dict}
+
+    if not os.path.exists(Config.RESULT_DIR):
+        os.makedirs(Config.RESULT_DIR)
+    
+    results_df = pd.DataFrame(list(final_hyp.items()), columns=['filename', 'caption'])
+    results_df.to_csv(os.path.join(Config.RESULT_DIR, "generated.csv"), index=False)
+
+    bleu4, meteor, cider_d = compute_metrics(final_ref, final_hyp)
+    
+    print("\n" + "="*40)
+    print(f" 📊 [최종 평가 결과]")
+    print(f" BLEU-4  : {bleu4:.4f}")
+    print(f" METEOR  : {meteor:.4f}")
+    print(f" CIDEr-D : {cider_d:.4f}")
+    print("="*40)
+    print(f"📄 생성된 캡션 저장됨: {os.path.join(Config.RESULT_DIR, 'generated.csv')}")
+
+# ==========================================
+# [메인] 메뉴 선택창
+# ==========================================
+def main():
+    transform = transforms.Compose([
+        transforms.Resize((Config.image_size, Config.image_size)),
+        transforms.ToTensor(),
+        transforms.Normalize((0.485, 0.456, 0.406), (0.229, 0.224, 0.225))
+    ])
+
+    while True:
+        print("\n" + "▒"*30)
+        print("   VLM 프로젝트 메뉴")
+        print("▒"*30)
+        print("1. 모델 학습 (Train & Save)")
+        print("2. 모델 평가 (Load & Eval)")
+        print("3. 종료 (Exit)")
+        print("-" * 30)
+        
+        choice = input("👉 메뉴를 선택하세요 (1/2/3): ").strip()
+
+        if choice == '1':
+            # 학습 시에는 Dataset에서 Vocab을 자동 생성하므로,
+            # 학습 후 평가를 위해 Vocab을 로드해서 넘겨주는 방식이 더 안전함
+            # 여기서는 편의상 load_vocab을 호출해 Vocab 객체를 확보
+            vocab = load_vocab(transform)
+            train_mode(transform, vocab)
+            
+            sub_choice = input("\n바로 평가(Evaluate)를 진행할까요? (y/n): ").lower()
+            if sub_choice == 'y':
+                eval_mode(transform, vocab)
+
+        elif choice == '2':
+            vocab = load_vocab(transform)
+            eval_mode(transform, vocab)
+
+        elif choice == '3':
+            print("프로그램을 종료합니다. 고생하셨습니다! 👋")
+            sys.exit()
+        
+        else:
+            print("⚠️ 잘못된 입력입니다.")
+
+if __name__ == "__main__":
+    main()
