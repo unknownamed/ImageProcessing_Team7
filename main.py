@@ -159,6 +159,15 @@ def eval_mode(transform, vocab, experiment_tag):
     print("="*40)
     print(f"📄 생성된 캡션 저장됨: {os.path.join(Config.RESULT_DIR, f'generated_{experiment_tag}.csv')}")
 
+    #5. 점수 텍스트 저장
+    metrics_path = os.path.join(Config.RESULT_DIR, f"metrics_{experiment_tag}.txt")
+    f =  open(metrics_path, "w", encoding="utf-8")
+    f.write(f"TAG: {experiment_tag}\n")
+    f.write(f"BLEU-4  : {bleu4:.4f}\n")
+    f.write(f"METEOR  : {meteor:.4f}\n")
+    f.write(f"CIDE-D : {cider_d:.4f}\n")
+    f.close()
+
 # ==========================================
 # [메인] 메뉴 선택창
 # ==========================================

@@ -3,7 +3,7 @@
 ## 실험 규칙
 - Config 기준을 기본값으로 사용한다
 - 모델 구조(Encoder, Decoder, Tokenizer, Vocab)중 하나라도 바뀌면 "Baseline v2"처럼 새 섹션을 만들고 기록한다.
-- 평가는 "Eval=101" 또는 "Eval=FULL"을 기준으로 한다.
+- 평가는 val_loader 데이터셋에 대해 캡션을 생성하고, BLEU-4/METEOR/CIDEr-D 점수 결과를 계산한다. (기본 약 3,000장)
 
 ## Config 기준
 - embed_dim = 256
