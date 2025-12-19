@@ -13,7 +13,7 @@ import warnings
 from config import Config
 from dataset import get_train_loader, get_val_loader, build_vocab_from_train
 from model import build_model
-from utils import compute_metrics
+from utils import compute_metrics, save_attention_group  # [수정] 그룹 시각화 함수 추가 임포트
 
 # 설정
 warnings.filterwarnings("ignore")
@@ -38,13 +38,7 @@ def train_mode(transform, vocab, experiment_tag):
 
     # 1. 데이터셋 준비
     print("⏳ 데이터 로더 생성 중...")
-    # vocab을 넘겨주어, 학습 로더 생성 시 기존 vocab 사용
     train_loader, _ = get_train_loader(Config, transform)
-    # 팩토리 함수 내부에서 vocab을 새로 만들 수도 있으므로, 여기서 강제로 주입하는 건 아님.
-    # 하지만 dataset.py의 get_train_loader는 기본적으로 새로 만드므로,
-    # 일관성을 위해 여기서는 그대로 두고 반환된 vocab을 사용하거나, 
-    # dataset.py를 수정해서 vocab을 인자로 받게 할 수도 있음.
-    # 현재 구조상 get_train_loader는 내부적으로 Vocab을 새로 만듦.
     
     # 2. 모델 준비
     print("🏗️ 모델 구축 중...")
@@ -109,8 +103,8 @@ def eval_mode(transform, vocab, experiment_tag):
         print("   먼저 '1. 모델 학습'을 실행해주세요.")
         return
 
-    encoder.load_state_dict(torch.load(encoder_path))
-    decoder.load_state_dict(torch.load(decoder_path))
+    encoder.load_state_dict(torch.load(encoder_path, map_location=device))
+    decoder.load_state_dict(torch.load(decoder_path, map_location=device))
     print("✅ 저장된 모델 로드 성공!")
 
     # 2. 데이터셋 준비
@@ -121,20 +115,34 @@ def eval_mode(transform, vocab, experiment_tag):
     decoder.eval()
     
     hyp_dict = {}
-    
+    visualization_results = [] # [추가 기능 구현] 상위 5개 사진의 시각화 데이터를 담을 리스트
+
     with torch.no_grad():
         for i, (img, _, img_id) in enumerate(tqdm(val_loader, desc="캡션 생성 중")):
             img = img.to(device)
             img_filename = img_id[0]
             
             features = encoder(img)
-            generated_words = decoder.generate_caption(features, vocab)
+            # [수정 사항] model.py의 수정된 generate_caption 인터페이스에 맞춰 (단어리스트, 어텐션리스트) 수신
+            generated_words, alphas = decoder.generate_caption(features, vocab)
             generated_sentence = ' '.join(generated_words)
             
             hyp_dict[img_filename] = generated_sentence
             
+            # [추가 기능 구현] 상위 5개 이미지에 대해 원본 경로와 모델 결과값 저장
+            if i < 5:
+                visualization_results.append({
+                    'img_path': os.path.join(Config.VAL_IMAGE_DIR, img_filename),
+                    'words': generated_words,
+                    'alphas': alphas
+                })
+            
             # [테스트용] 100장만 하고 중단
             if i >= 100: break 
+
+    # [추가 기능 구현] 루프 종료 후, 수집된 5장의 결과를 하나의 이미지 파일로 병합하여 즉시 띄움
+    if visualization_results:
+        save_attention_group(visualization_results, save_dir=Config.RESULT_DIR)
 
     # 4. 점수 계산
     val_df = pd.read_csv(Config.VAL_CSV_FILE)
@@ -153,20 +161,19 @@ def eval_mode(transform, vocab, experiment_tag):
     
     print("\n" + "="*40)
     print(f" 📊 [최종 평가 결과]")
-    print(f" BLEU-4  : {bleu4:.4f}")
-    print(f" METEOR  : {meteor:.4f}")
+    print(f" BLEU-4   : {bleu4:.4f}")
+    print(f" METEOR   : {meteor:.4f}")
     print(f" CIDEr-D : {cider_d:.4f}")
     print("="*40)
     print(f"📄 생성된 캡션 저장됨: {os.path.join(Config.RESULT_DIR, f'generated_{experiment_tag}.csv')}")
 
     #5. 점수 텍스트 저장
     metrics_path = os.path.join(Config.RESULT_DIR, f"metrics_{experiment_tag}.txt")
-    f =  open(metrics_path, "w", encoding="utf-8")
-    f.write(f"TAG: {experiment_tag}\n")
-    f.write(f"BLEU-4  : {bleu4:.4f}\n")
-    f.write(f"METEOR  : {meteor:.4f}\n")
-    f.write(f"CIDE-D : {cider_d:.4f}\n")
-    f.close()
+    with open(metrics_path, "w", encoding="utf-8") as f:
+        f.write(f"TAG: {experiment_tag}\n")
+        f.write(f"BLEU-4   : {bleu4:.4f}\n")
+        f.write(f"METEOR   : {meteor:.4f}\n")
+        f.write(f"CIDE-D : {cider_d:.4f}\n")
 
 # ==========================================
 # [메인] 메뉴 선택창
@@ -190,11 +197,8 @@ def main():
         choice = input("👉 메뉴를 선택하세요 (1/2/3): ").strip()
 
         if choice == '1':
-            # 학습 시에는 Dataset에서 Vocab을 자동 생성하므로,
-            # 학습 후 평가를 위해 Vocab을 로드해서 넘겨주는 방식이 더 안전함
-            # 여기서는 편의상 load_vocab을 호출해 Vocab 객체를 확보
             vocab = load_vocab(transform)
-            experiment_tag = input("실험 이름 입력 (예: baseline1)").strip() or "final"
+            experiment_tag = input("실험 이름 입력 (예: baseline1): ").strip() or "final"
             train_mode(transform, vocab, experiment_tag)
             
             sub_choice = input("\n바로 평가(Evaluate)를 진행할까요? (y/n): ").lower()
@@ -203,7 +207,7 @@ def main():
 
         elif choice == '2':
             vocab = load_vocab(transform)
-            experiment_tag = input("불러올 실험 이름 입력 (예: baseline1)").strip() or "final"
+            experiment_tag = input("불러올 실험 이름 입력 (예: baseline1): ").strip() or "final"
             eval_mode(transform, vocab, experiment_tag)
 
         elif choice == '3':

@@ -2,6 +2,8 @@
 import torch
 import torch.nn as nn
 import torchvision.models as models
+# [수정 사항] Beam Search 로직에서 로그 소프트맥스 계산을 위해 F 추가
+import torch.nn.functional as F
 
 class EncoderCNN(nn.Module):
     def __init__(self, embed_dim):
@@ -96,36 +98,129 @@ class DecoderRNN(nn.Module):
 
         return predictions, alphas
 
+    # 기존 generate_caption 텍스트 보존 및 성능 향상을 위해 내부에서 beam_search 호출로 변경
     def generate_caption(self, encoder_out, vocab, max_len=20):
-        batch_size = encoder_out.size(0)
-        encoder_dim = encoder_out.size(-1)
-        encoder_out = encoder_out.view(batch_size, -1, encoder_dim)
-        device = encoder_out.device
+        """
+        기존 구조를 유지 -> beam_search 결과를 반환하도록 수정
+        """
+        # [수정 사항] main.py와의 호환성(2개 반환값)을 위해 (words, alphas) 구조로 변경
+        caption_indices, alphas = self.beam_search(encoder_out, vocab, beam_size=3, max_len=max_len)
         
-        h, c = self.init_hidden_state(encoder_out)
+        decoded_words = [vocab.itos[idx] for idx in caption_indices 
+                        if idx not in [vocab.stoi["<SOS>"], vocab.stoi["<EOS>"], vocab.stoi["<PAD>"]]]
         
-        word_idx = torch.tensor([vocab.stoi["<SOS>"]]).to(device)
-        captions = []
+        return decoded_words, alphas # [수정 사항] 시각화 함수에 전달할 alphas를 함께 반환
+
+    # [수정 사항] DecoderRNN 클래스 메서드 추가 (기본 텍스트 및 로직 보존)
+    def beam_search(self, features, vocab, beam_size=3, max_len=20):
+        """
+        Greedy Search의 한계를 극복하기 위해 Beam Search 도입
+        기존 대비 성능: 문법적 완성도가 높아지고 지역 최적해(Local Optimum) 방지
+        """
+        k = beam_size
+        vocab_size = len(vocab)
+        device = features.device # [수정 사항] 장치 정보 명시적 추출
+    
+        # 1. 초기 상태 설정
+        # features: (1, 14, 14, 2048) -> (1, 196, 2048)로 변환
+        encoder_dim = features.size(-1)
+        features_flat = features.view(1, -1, encoder_dim)
         
-        for _ in range(max_len):
+        h, c = self.init_hidden_state(features_flat)
+    
+        # k개만큼 복제 및 메모리 연속성 확보(contiguous)
+        h = h.expand(k, -1).contiguous()
+        c = c.expand(k, -1).contiguous()
+        encoder_out = features_flat.expand(k, -1, -1).contiguous()
+    
+        # (k, 1) 크기의 시작 단어 토큰 생성
+        prev_words = torch.LongTensor([[vocab.stoi['<SOS>']]] * k).to(device)
+    
+        # 각 beam의 로그 확률 합 저장
+        top_k_scores = torch.zeros(k, 1).to(device)
+        
+        # [수정 사항] 생성된 단어 인덱스를 저장할 텐서 (k, 1)
+        seqs = prev_words
+        
+        # [수정 사항] 시각화를 위해 각 빔의 어텐션 가중치(alpha)를 추적할 리스트 추가
+        seqs_alpha = [[] for _ in range(k)]
+    
+        # 완성된 시퀀스 저장 리스트
+        complete_seqs = []
+        complete_seqs_scores = []
+        complete_seqs_alpha = [] # [수정 사항] 완성된 시퀀스의 어텐션 저장용
+    
+        step = 1
+    
+        while step < max_len:
+            # 현재 단어 임베딩
+            embeddings = self.embedding(prev_words).squeeze(1) # (k, embed_dim)
+        
+            # Attention 적용
             attention_weighted_encoding, alpha = self.attention(encoder_out, h)
+        
             gate = self.sigmoid(self.f_beta(h))
             attention_weighted_encoding = gate * attention_weighted_encoding
+        
+            # [수정 사항] 정의되지 않았던 self.decode_step 대신 클래스의 self.lstm 호출
+            h, c = self.lstm(torch.cat([embeddings, attention_weighted_encoding], dim=1), (h, c))
+        
+            # 다음 단어 예측 점수
+            preds = self.fc(self.dropout(h)) # (k, vocab_size)
+            scores = F.log_softmax(preds, dim=1)
+        
+            # 현재까지의 점수와 합산
+            scores = top_k_scores + scores # (k, vocab_size)
+        
+            # 모든 후보 중 상위 k개 추출
+            if step == 1:
+                top_k_scores, top_k_words = scores[0].topk(k, 0, True, True)
+            else:
+                top_k_scores, top_k_words = scores.view(-1).topk(k, 0, True, True)
             
-            embedding = self.embedding(word_idx)
-            lstm_input = torch.cat([embedding, attention_weighted_encoding], dim=1)
-            h, c = self.lstm(lstm_input, (h, c))
-            output = self.fc(self.dropout(h))
+            # 단어 인덱스와 어떤 beam에서 왔는지 계산
+            prev_beam_indices = top_k_words // vocab_size
+            next_word_indices = top_k_words % vocab_size
+        
+            # 시퀀스 업데이트
+            seqs = torch.cat([seqs[prev_beam_indices], next_word_indices.unsqueeze(1)], dim=1)
             
-            _, predicted = output.max(1)
+            # [수정 사항] 각 빔의 어텐션 가중치 히스토리 업데이트
+            new_seqs_alpha = []
+            for i, beam_idx in enumerate(prev_beam_indices):
+                new_seqs_alpha.append(seqs_alpha[beam_idx] + [alpha[beam_idx].cpu()])
+            seqs_alpha = new_seqs_alpha
             
-            if predicted.item() == vocab.stoi["<EOS>"]:
-                break
-            
-            captions.append(predicted.item())
-            word_idx = predicted
-            
-        return [vocab.itos[idx] for idx in captions]
+            # 완성된 문장(<EOS>) 확인
+            incomplete_indices = []
+            for i, word in enumerate(next_word_indices):
+                if word.item() == vocab.stoi['<EOS>']:
+                    complete_seqs.append(seqs[i].tolist())
+                    complete_seqs_scores.append(top_k_scores[i].item())
+                    complete_seqs_alpha.append(seqs_alpha[i]) # [수정 사항] 어텐션 데이터 함께 저장
+                else:
+                    incomplete_indices.append(i)
+                
+            if len(incomplete_indices) == 0: break
+        
+            # 미완성 beam들로 다음 스텝 준비
+            seqs = seqs[incomplete_indices]
+            h = h[prev_beam_indices[incomplete_indices]]
+            c = c[prev_beam_indices[incomplete_indices]]
+            encoder_out = encoder_out[prev_beam_indices[incomplete_indices]]
+            top_k_scores = top_k_scores[incomplete_indices].unsqueeze(1)
+            prev_words = next_word_indices[incomplete_indices].unsqueeze(1)
+            seqs_alpha = [seqs_alpha[i] for i in incomplete_indices] # [수정 사항] 어텐션 데이터 업데이트
+        
+            step += 1
+
+        # 완성된 문장이 없으면 현재 살아남은 가장 높은 확률의 문장 반환
+        if len(complete_seqs) == 0:
+            return seqs[0].tolist(), seqs_alpha[0]
+        
+        # 가장 로그 확률 합이 높은 인덱스 선택
+        idx = complete_seqs_scores.index(max(complete_seqs_scores))
+        return complete_seqs[idx], complete_seqs_alpha[idx]
 
 # --------------------------------------------------------
 # [팩토리 함수] Main에서 사용하는 함수
