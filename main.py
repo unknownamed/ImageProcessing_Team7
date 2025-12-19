@@ -50,6 +50,8 @@ def train_mode(transform, vocab, experiment_tag):
     criterion = nn.CrossEntropyLoss(ignore_index=pad_idx)
     params = list(decoder.parameters()) + list(encoder.resnet.parameters())
     optimizer = optim.Adam(params, lr=Config.learning_rate)
+    scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=5, gamma=0.5)
+    #StepLR을 사용한 학습률 스케쥴링
 
     # 3. 학습 루프
     encoder.train()
@@ -70,6 +72,7 @@ def train_mode(transform, vocab, experiment_tag):
             
             loss.backward()
             optimizer.step()
+        scheduler.step()
 
     # 4. 모델 저장
     print("\n💾 모델 저장 중...")
