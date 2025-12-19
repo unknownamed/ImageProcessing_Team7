@@ -201,6 +201,9 @@ def main():
         transforms.Normalize((0.485, 0.456, 0.406), (0.229, 0.224, 0.225))
     ])
 
+    if torch.cuda.is_available():
+        print(f"GPU Name: {torch.cuda.get_device_name(0)}")
+
     while True:
         print("\n" + "▒"*30)
         print("   VLM 프로젝트 메뉴")
