@@ -48,7 +48,7 @@ def train_mode(transform, vocab, experiment_tag):
     
     pad_idx = vocab.stoi["<PAD>"]
     criterion = nn.CrossEntropyLoss(ignore_index=pad_idx)
-    params = list(decoder.parameters()) + list(encoder.resnet.parameters())
+    params = list(decoder.parameters()) + list(encoder.parameters())
     optimizer = optim.Adam(params, lr=Config.learning_rate)
     scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=5, gamma=0.5)
     #StepLR을 사용한 학습률 스케쥴링
@@ -58,20 +58,33 @@ def train_mode(transform, vocab, experiment_tag):
     decoder.train()
 
     for epoch in range(Config.num_epochs):
-        for idx, (imgs, captions, _) in enumerate(tqdm(train_loader, desc=f"Epoch {epoch+1}")):
-            imgs = imgs.to(device)
-            captions = captions.to(device)
-            
-            optimizer.zero_grad()
-            features = encoder(imgs)
-            outputs, _ = decoder(features, captions)
-            
-            targets = captions[:, 1:]
-            outputs = outputs[:, :-1, :]
-            loss = criterion(outputs.reshape(-1, outputs.shape[2]), targets.reshape(-1))
-            
-            loss.backward()
-            optimizer.step()
+        total_loss = 0 
+
+        # tqdm으로 감싼 학습 루프
+        with tqdm(train_loader, desc=f"Epoch {epoch + 1}", leave=True) as pbar:
+            for idx, (imgs, captions, _) in enumerate(pbar):
+                imgs = imgs.to(device)
+                captions = captions.to(device)
+
+                optimizer.zero_grad()
+                features = encoder(imgs)
+                outputs, _ = decoder(features, captions)
+
+                targets = captions[:, 1:]
+                outputs = outputs[:, :-1, :]
+                loss = criterion(outputs.reshape(-1, outputs.shape[2]), targets.reshape(-1))
+
+                loss.backward()
+                optimizer.step()
+
+                total_loss += loss.item()
+
+                pbar.set_postfix(loss=loss.item())
+
+            # 루프가 끝나면, '평균 Loss'를 계산해서 바 뒤에 기록합니다.
+            avg_loss = total_loss / len(train_loader)
+            pbar.set_postfix(avg_loss=f"{avg_loss:.4f}")
+    
         scheduler.step()
 
     # 4. 모델 저장
