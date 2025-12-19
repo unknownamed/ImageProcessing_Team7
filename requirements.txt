@@ -1,5 +1,10 @@
 torch
+torchvision
 transformers
 pandas
 pillow
 tqdm
+nltk
+matplotlib
+opencv-python
+pycocoevalcap
