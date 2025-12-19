@@ -2,12 +2,47 @@
 import torch
 import torch.nn as nn
 import torchvision.models as models
+#EVA 모델을 위한 import
+import timm
 # [수정 사항] Beam Search 로직에서 로그 소프트맥스 계산을 위해 F 추가
 import torch.nn.functional as F
 
+class EncoderEVA(nn.Module):
+    def __init__(self, model_name='eva02_base_patch16_clip_224.merged2b'):
+        super(EncoderEVA, self).__init__()
+
+        # 1. timm 라이브러리로 모델 로드
+        # pretrained=True: 학습된 가중치 다운로드
+        # num_classes=0: 분류용 꼬리(Head)를 자르고 특징 추출기만 남김
+        self.eva = timm.create_model(model_name, pretrained=True, num_classes=0)
+
+        # 2. 모델의 출력 차원(Feature Dimension) 자동 저장
+        # build_model 함수에서 이 값을 읽어서 Decoder에게 알려줍니다.
+        # (예: Base 모델은 768, Large 모델은 1024)
+        self.embed_dim = self.eva.num_features
+
+        # 3. 초기화 시 가중치 동결 (학습 안 되게 막음)
+        self.fine_tune(False)
+
+    def forward(self, images):
+        # EVA02 모델을 통과시켜 특징 추출
+        # 결과 형태: [Batch, 1(CLS_Token) + Num_Patches, Embed_Dim]
+        features = self.eva.forward_features(images)
+
+        # 캡셔닝 모델의 Attention은 이미지의 '공간 정보(Patch)'를 봐야 합니다.
+        # 맨 앞에 있는 CLS 토큰(전체 요약)은 떼어내고, 나머지 패치 토큰들만 반환합니다.
+        spatial_features = features[:, 1:, :]
+
+        return spatial_features
+
+    def fine_tune(self, fine_tune=True):
+        for p in self.eva.parameters():
+            p.requires_grad = fine_tune
+
 class EncoderCNN(nn.Module):
-    def __init__(self, embed_dim):
+    def __init__(self, embed_dim=None):
         super(EncoderCNN, self).__init__()
+        self.embed_dim = 2048
         resnet = models.resnet101(pretrained=True)
         modules = list(resnet.children())[:-2] 
         self.resnet = nn.Sequential(*modules)
@@ -226,12 +261,14 @@ class DecoderRNN(nn.Module):
 # [팩토리 함수] Main에서 사용하는 함수
 # --------------------------------------------------------
 def build_model(config, vocab_size):
-    encoder = EncoderCNN(config.embed_dim)
+    #encoder = EncoderCNN()
+    encoder = EncoderEVA()
     decoder = DecoderRNN(
         embed_dim=config.embed_dim, 
         attention_dim=config.attention_dim, 
         decoder_dim=config.decoder_dim, 
         vocab_size=vocab_size,
-        dropout=config.dropout
+        dropout=config.dropout,
+        encoder_dim=encoder.embed_dim
     )
     return encoder, decoder
