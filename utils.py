@@ -142,5 +142,5 @@ def save_attention_group(visualization_results, save_dir="./results"):
         os.makedirs(save_dir)
     save_path = os.path.join(save_dir, "group_analysis_report.png")
     plt.savefig(save_path)
-    print(f"✅ [황대겸 미션] 5장 통합 그룹 시각화가 완료되었습니다: {save_path}")
+    print(f"✅ 5장 통합 그룹 시각화가 완료되었습니다: {save_path}")
     plt.show()
