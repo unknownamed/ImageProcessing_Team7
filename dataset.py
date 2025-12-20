@@ -2,12 +2,16 @@
 import os
 import pandas as pd
 import torch
-from torch.utils.data import Dataset, DataLoader, ConcatDataset # [중요] 병합을 위한 클래스
+from torch.utils.data import Dataset, DataLoader, ConcatDataset
 from PIL import Image
 from collections import Counter
 import nltk
 import sys
 import subprocess
+import shutil
+
+# [중요] Kaggle 인증키(kaggle.json)를 현재 폴더에서 찾도록 설정
+os.environ['KAGGLE_CONFIG_DIR'] = os.getcwd()
 
 # 토큰화 데이터 다운로드
 nltk.download('punkt', quiet=True)
@@ -45,7 +49,6 @@ class FlickrDataset(Dataset):
         if limit is not None:
             self.df = self.df.iloc[:limit]
             if is_train:
-                # 데이터셋 이름(폴더명)을 출력해서 어디 데이터인지 구분
                 ds_name = os.path.basename(root_dir)
                 print(f"⚠️ [{ds_name}] 데이터 {limit}개 사용")
 
@@ -53,14 +56,12 @@ class FlickrDataset(Dataset):
         self.imgs = self.df.iloc[:, 0]
         self.captions = self.df.iloc[:, 1]
         
-        # 병합 학습 시에는 외부에서 통합 Vocab을 주입받아 사용해야 함
         if vocab is not None:
             self.vocab = vocab
         elif is_train:
             self.vocab = Vocabulary(freq_threshold)
             self.vocab.build_vocabulary(self.captions.tolist())
         else:
-            # 검증 모드인데 Vocab이 없으면 에러
              raise ValueError("Validation 모드에서는 Vocab을 필수적으로 전달해야 합니다.")
 
     def __len__(self):
@@ -74,7 +75,6 @@ class FlickrDataset(Dataset):
         try:
             img = Image.open(img_path).convert("RGB")
         except:
-            # 이미지가 없을 경우 흰색 더미 이미지 (에러 방지용)
             img = Image.new('RGB', (224, 224), color='white')
 
         if self.transform is not None:
@@ -99,156 +99,190 @@ class MyCollate:
         return imgs, targets, img_ids
 
 # --------------------------------------------------------
-# [자동화 함수] Flickr8k 다운로드 및 준비 로직
+# [자동화 함수 1] Flickr8k 준비 (기존 유지)
 # --------------------------------------------------------
 def prepare_flickr8k():
-    """
-    Flickr8k 데이터가 없으면 다운로드하고, 경로와 CSV 파일 경로를 반환합니다.
-    저장 위치: ./student_data/data/flickr8k (고정)
-    """
     BASE_DIR = "./student_data/data/flickr8k"
     IMAGE_DIR = os.path.join(BASE_DIR, "Images")
     TRAIN_CSV = os.path.join(BASE_DIR, "train.csv")
     
-    # 이미 준비 완료된 경우
     if os.path.exists(IMAGE_DIR) and os.path.exists(TRAIN_CSV):
         return IMAGE_DIR, TRAIN_CSV
 
     print(f"\n🚀 [Flickr8k 자동 다운로드] 경로: {BASE_DIR}")
-    if not os.path.exists(BASE_DIR):
-        os.makedirs(BASE_DIR)
+    if not os.path.exists(BASE_DIR): os.makedirs(BASE_DIR)
 
-    # 1. 이미지 다운로드 (Kaggle)
     if not os.path.exists(IMAGE_DIR):
-        print("⬇️  Kaggle에서 데이터 받는 중...")
-        try:
-            import kaggle
-        except ImportError:
-            subprocess.check_call([sys.executable, "-m", "pip", "install", "kaggle"])
-        
-        # 다운로드 및 압축 해제
-        cmd = f"kaggle datasets download -d adityajn105/flickr8k -p {BASE_DIR} --unzip"
-        ret = os.system(cmd)
-        if ret != 0:
-            print("❌ 다운로드 실패! 'kaggle.json' 파일이 있는지 확인해주세요.")
-            sys.exit(1)
+        print("⬇️  Kaggle에서 데이터 받는 중 (8k)...")
+        if not os.path.exists('kaggle.json'):
+            sys.exit("❌ 오류: 프로젝트 폴더에 'kaggle.json' 파일이 없습니다!")
 
-    # 2. captions.txt -> CSV 변환
+        try: import kaggle
+        except ImportError: subprocess.check_call([sys.executable, "-m", "pip", "install", "kaggle"])
+        
+        os.chmod('kaggle.json', 0o600)
+        cmd = f"kaggle datasets download -d adityajn105/flickr8k -p {BASE_DIR} --unzip"
+        if os.system(cmd) != 0: sys.exit("❌ 다운로드 실패!")
+
     if not os.path.exists(TRAIN_CSV):
         print("🔨 CSV 변환 중...")
         txt_path = os.path.join(BASE_DIR, "captions.txt")
-        if not os.path.exists(txt_path):
-             # 가끔 압축 풀릴 때 폴더 구조가 다를 수 있음 (예외처리)
-             print("❌ captions.txt를 찾을 수 없습니다.")
-             sys.exit(1)
-             
+        if not os.path.exists(txt_path): sys.exit("❌ captions.txt 없음")
         df = pd.read_csv(txt_path)
-        df.columns = [c.strip() for c in df.columns] # 공백 제거
-        # 전체를 다 학습용으로 씁니다 (어차피 검증은 교수님 데이터로 할 거니까)
+        df.columns = [c.strip() for c in df.columns]
         df.to_csv(TRAIN_CSV, index=False)
         print("✅ Flickr8k 준비 완료!")
 
     return IMAGE_DIR, TRAIN_CSV
 
 # --------------------------------------------------------
-# [핵심] 병합 로더 (Flickr8k + Custom Data)
+# [자동화 함수 2] Flickr30k 준비 (구조 수정됨)
+# --------------------------------------------------------
+def prepare_flickr30k():
+    """
+    구조:
+    ./student_data/data/flickr30k/images/results.csv
+    ./student_data/data/flickr30k/images/flickr30k_images/*.jpg
+    """
+    BASE_DIR = "./student_data/data/flickr30k"
+    DOWNLOAD_DIR = os.path.join(BASE_DIR, "images") # 다운로드가 풀리는 곳
+    
+    # 실제 이미지가 들어있는 최종 폴더
+    REAL_IMAGE_DIR = os.path.join(DOWNLOAD_DIR, "flickr30k_images")
+    
+    # 우리가 생성할 학습용 CSV (BASE_DIR에 깔끔하게 저장)
+    FINAL_TRAIN_CSV = os.path.join(BASE_DIR, "train.csv")
+
+    # 이미 준비가 다 되어 있으면 경로 반환
+    if os.path.exists(REAL_IMAGE_DIR) and os.path.exists(FINAL_TRAIN_CSV):
+        return REAL_IMAGE_DIR, FINAL_TRAIN_CSV
+
+    print(f"\n🚀 [Flickr30k 준비] 경로: {BASE_DIR}")
+    if not os.path.exists(BASE_DIR): os.makedirs(BASE_DIR)
+
+    # 1. 다운로드 (이미지 폴더가 없으면)
+    if not os.path.exists(REAL_IMAGE_DIR):
+        print("⬇️  Kaggle에서 데이터 받는 중 (30k)...")
+        if not os.path.exists('kaggle.json'):
+            sys.exit("❌ 오류: 프로젝트 폴더에 'kaggle.json' 파일이 없습니다!")
+
+        try: import kaggle
+        except ImportError: subprocess.check_call([sys.executable, "-m", "pip", "install", "kaggle"])
+        
+        os.chmod('kaggle.json', 0o600)
+        
+        # 퐁치님 구조에 맞춰 DOWNLOAD_DIR에 다운로드
+        cmd = f"kaggle datasets download -d hsankesara/flickr-image-dataset -p {DOWNLOAD_DIR} --unzip"
+        if os.system(cmd) != 0: sys.exit("❌ 다운로드 실패!")
+
+    # 2. CSV 변환
+    if not os.path.exists(FINAL_TRAIN_CSV):
+        print("🔨 CSV 변환 중 (30k)...")
+        
+        # 퐁치님이 말씀하신 구조: images 폴더 안에 results.csv가 있음
+        raw_csv_path = os.path.join(DOWNLOAD_DIR, "results.csv")
+        
+        if not os.path.exists(raw_csv_path):
+            # 혹시 몰라 BASE_DIR에서도 찾아봄
+            raw_csv_path_alt = os.path.join(BASE_DIR, "results.csv")
+            if os.path.exists(raw_csv_path_alt):
+                raw_csv_path = raw_csv_path_alt
+            else:
+                sys.exit(f"❌ 오류: results.csv를 찾을 수 없습니다. ({raw_csv_path})")
+
+        try:
+            df = pd.read_csv(raw_csv_path, sep='|', on_bad_lines='skip', engine='python')
+        except:
+            df = pd.read_csv(raw_csv_path, sep='|', error_bad_lines=False, engine='python')
+            
+        df.columns = [c.strip() for c in df.columns]
+        df = df[['image_name', 'comment']].dropna()
+        df.rename(columns={'image_name': 'image', 'comment': 'caption'}, inplace=True)
+        
+        # 최종 CSV 저장
+        df.to_csv(FINAL_TRAIN_CSV, index=False)
+        print(f"✅ Flickr30k CSV 생성 완료: {FINAL_TRAIN_CSV}")
+
+    return REAL_IMAGE_DIR, FINAL_TRAIN_CSV
+
+# --------------------------------------------------------
+# [핵심] 병합 로더 (Base Data + Custom Data)
 # --------------------------------------------------------
 def get_train_loader(config, transform):
     datasets = []
     all_captions = []
 
-    # 1. Flickr8k 준비
-    f8k_img_dir, f8k_csv = prepare_flickr8k()
-    df_f8k = pd.read_csv(f8k_csv)
-    # config.train_subset_size가 설정되어 있어도, Flickr8k는 데이터 증강용이므로 
-    # 보통 다 쓰는 게 좋지만, 빠른 테스트를 위해 제한이 있다면 적용
-    if config.train_subset_size:
-        df_f8k = df_f8k.iloc[:config.train_subset_size]
+    # 1. Base Dataset 선택
+    dataset_type = getattr(config, 'DATASET_TYPE', 'Flickr8k')
     
-    all_captions.extend(df_f8k.iloc[:, 1].tolist())
-    print(f"📦 [병합] Flickr8k 데이터: {len(df_f8k)}장 로드됨")
+    if dataset_type == 'Flickr30k':
+        base_img_dir, base_csv = prepare_flickr30k()
+        print("📦 [Base] Flickr30k 데이터셋 로드")
+    else:
+        base_img_dir, base_csv = prepare_flickr8k()
+        print("📦 [Base] Flickr8k 데이터셋 로드")
 
-    # 2. 교수님(Custom) 데이터 준비
+    df_base = pd.read_csv(base_csv)
+    if config.train_subset_size:
+        df_base = df_base.iloc[:config.train_subset_size]
+    
+    all_captions.extend(df_base.iloc[:, 1].tolist())
+    print(f"   -> Base 데이터: {len(df_base)}장")
+
+    # 2. Custom Dataset
     if os.path.exists(config.TRAIN_CSV_FILE):
         df_custom = pd.read_csv(config.TRAIN_CSV_FILE)
-        # 커스텀 데이터도 테스트 중이면 제한 적용
         if config.train_subset_size:
             df_custom = df_custom.iloc[:config.train_subset_size]
-            
         all_captions.extend(df_custom.iloc[:, 1].tolist())
-        print(f"📦 [병합] Custom 데이터: {len(df_custom)}장 로드됨")
+        print(f"📦 [Custom] 데이터: {len(df_custom)}장")
     else:
-        print(f"⚠️ 경고: Custom 데이터 파일({config.TRAIN_CSV_FILE})이 없습니다. Flickr8k만 사용합니다.")
+        print(f"⚠️ 경고: Custom 데이터({config.TRAIN_CSV_FILE})가 없습니다.")
 
-    # 3. 통합 단어장(Vocab) 생성
+    # 3. 통합 Vocab
     print("📚 통합 단어장(Vocab) 구축 중...")
     vocab = Vocabulary(freq_threshold=5)
     vocab.build_vocabulary(all_captions)
     print(f"✅ 전체 단어 개수: {len(vocab)}")
 
-    # 4. 데이터셋 객체 생성 및 병합
-    # (1) Flickr8k Dataset
-    ds_f8k = FlickrDataset(
-        f8k_img_dir, 
-        f8k_csv, 
-        vocab=vocab, 
-        transform=transform, 
-        is_train=True, 
-        limit=config.train_subset_size
+    # 4. 병합
+    ds_base = FlickrDataset(
+        base_img_dir, base_csv, vocab=vocab, transform=transform, 
+        is_train=True, limit=config.train_subset_size
     )
-    datasets.append(ds_f8k)
+    datasets.append(ds_base)
 
-    # (2) Custom Dataset
     if os.path.exists(config.TRAIN_CSV_FILE):
         ds_custom = FlickrDataset(
-            config.TRAIN_IMAGE_DIR, 
-            config.TRAIN_CSV_FILE, 
-            vocab=vocab, 
-            transform=transform, 
-            is_train=True, 
-            limit=config.train_subset_size
+            config.TRAIN_IMAGE_DIR, config.TRAIN_CSV_FILE, vocab=vocab, transform=transform, 
+            is_train=True, limit=config.train_subset_size
         )
         datasets.append(ds_custom)
 
-    # (3) ConcatDataset으로 합치기
     final_dataset = ConcatDataset(datasets)
     print(f"🚀 최종 학습 데이터 크기: {len(final_dataset)} 샘플")
 
     pad_idx = vocab.stoi["<PAD>"]
     loader = DataLoader(
-        final_dataset, 
-        batch_size=config.batch_size, 
-        shuffle=True, 
-        collate_fn=MyCollate(pad_idx=pad_idx), 
-        num_workers=0
+        final_dataset, batch_size=config.batch_size, shuffle=True, 
+        collate_fn=MyCollate(pad_idx=pad_idx), num_workers=0
     )
     
     return loader, vocab
 
 def get_val_loader(config, transform, vocab):
-    # 검증은 '교수님 데이터(Custom)'로만 수행 (우리의 목표니까!)
-    # Flickr8k는 학습 도움닫기용일 뿐입니다.
+    # 검증은 '교수님이 주신 데이터'로만
     dataset = FlickrDataset(
-        config.VAL_IMAGE_DIR, 
-        config.VAL_CSV_FILE, 
-        vocab=vocab, 
-        transform=transform, 
-        is_train=False
+        config.VAL_IMAGE_DIR, config.VAL_CSV_FILE, vocab=vocab, transform=transform, is_train=False
     )
     
     pad_idx = vocab.stoi["<PAD>"]
     loader = DataLoader(
-        dataset, 
-        batch_size=1, 
-        shuffle=False, 
-        collate_fn=MyCollate(pad_idx=pad_idx), 
-        num_workers=0
+        dataset, batch_size=1, shuffle=False, 
+        collate_fn=MyCollate(pad_idx=pad_idx), num_workers=0
     )
-    
     return loader
 
 def build_vocab_from_train(config, transform):
-    # Vocab을 만들 때도 병합된 데이터 기준으로 만들어야 함
-    # get_train_loader 내부에서 Vocab을 만드므로, 로더를 만들고 Vocab만 리턴
     _, vocab = get_train_loader(config, transform)
     return vocab
