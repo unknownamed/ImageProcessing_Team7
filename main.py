@@ -54,7 +54,13 @@ def train_mode(transform, vocab, experiment_tag):
     #StepLR을 사용한 학습률 스케쥴링
 
     # 3. 학습 루프
-    encoder.train()
+    #인코더가 실제로 학습 가능한 파라미터 확인
+    encoder_trainable = any(p.requires_grad for p in encoder.parameters())
+    #동결이면 인코더는 eval 모드
+    if encoder_trainable:
+        encoder.train()
+    else:
+        encoder.eval()
     decoder.train()
 
     for epoch in range(Config.num_epochs):
@@ -67,7 +73,11 @@ def train_mode(transform, vocab, experiment_tag):
                 captions = captions.to(device)
 
                 optimizer.zero_grad()
-                features = encoder(imgs)
+                if encoder_trainable:
+                    features = encoder(imgs)
+                else:
+                    with torch.no_grad():
+                        features = encoder(imgs)
                 outputs, _ = decoder(features, captions)
 
                 targets = captions[:, 1:]
