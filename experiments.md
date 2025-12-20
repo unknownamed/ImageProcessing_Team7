@@ -51,3 +51,23 @@
   - epoch 6~10: lr = 2e-4
   - epoch 11~15: lr = 1e-4
   - FULL 학습 + 평가 소요 시간: 총 2h 25m
+
+### Exp 02) baseline1
+- 실험 날짜: 2025.12.19
+- 실행 장치: cuda
+- 학습 범위: FULL
+- 결과물: 
+  - ./saved_models/encoder_baseline1_stepLR_s5_g08.pth
+  - ./saved_models/decoder_baseline1_stepLR_s5_g08.pth
+  - ./results/generated_baseline1_stepLR_s5_g08.csv
+  - ./results/group_analysis_report.png
+- 결과:
+  - BLEU-4: 0.1222
+  - METEOR: 0.3264
+  - CIDEr-D: 0.7493
+- 비고: 
+  - 학습률 스케줄링(StepLR) 적용 (step_size = 5, gamma = 0.8)
+  - epoch 1~5: lr = 2e-4
+  - epoch 6~10: lr = 1.6e-4
+  - epoch 11~15: lr = 1.28e-4
+  - FULL 학습 + 평가 소요 시간: 총 1h 51m
