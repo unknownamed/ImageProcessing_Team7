@@ -1,0 +1,4 @@
+TAG: baseline2
+BLEU-4   : 0.1590
+METEOR   : 0.3863
+CIDEr-D : 1.0616

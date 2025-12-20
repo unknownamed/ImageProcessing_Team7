@@ -1,0 +1,4 @@
+TAG: baseline1_stepLR_s5_g08
+BLEU-4   : 0.1222
+METEOR   : 0.3264
+CIDEr-D : 0.7493

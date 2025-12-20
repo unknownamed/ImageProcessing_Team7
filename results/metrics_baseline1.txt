@@ -1,4 +1,4 @@
 TAG: baseline1
 BLEU-4  : 0.1228
 METEOR  : 0.3262
-CIDE-D : 0.7508
+CIDEr-D : 0.7508

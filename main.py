@@ -54,7 +54,13 @@ def train_mode(transform, vocab, experiment_tag):
     #StepLR을 사용한 학습률 스케쥴링
 
     # 3. 학습 루프
-    encoder.train()
+    #인코더가 실제로 학습 가능한 파라미터 확인
+    encoder_trainable = any(p.requires_grad for p in encoder.parameters())
+    #동결이면 인코더는 eval 모드
+    if encoder_trainable:
+        encoder.train()
+    else:
+        encoder.eval()
     decoder.train()
 
     for epoch in range(Config.num_epochs):
@@ -67,7 +73,11 @@ def train_mode(transform, vocab, experiment_tag):
                 captions = captions.to(device)
 
                 optimizer.zero_grad()
-                features = encoder(imgs)
+                if encoder_trainable:
+                    features = encoder(imgs)
+                else:
+                    with torch.no_grad():
+                        features = encoder(imgs)
                 outputs, _ = decoder(features, captions)
 
                 targets = captions[:, 1:]
@@ -154,7 +164,7 @@ def eval_mode(transform, vocab, experiment_tag):
                 })
             
             # [테스트용] 100장만 하고 중단
-            if i >= 100: break 
+            #if i >= 100: break
 
     # [추가 기능 구현] 루프 종료 후, 수집된 5장의 결과를 하나의 이미지 파일로 병합하여 즉시 띄움
     if visualization_results:
@@ -189,7 +199,7 @@ def eval_mode(transform, vocab, experiment_tag):
         f.write(f"TAG: {experiment_tag}\n")
         f.write(f"BLEU-4   : {bleu4:.4f}\n")
         f.write(f"METEOR   : {meteor:.4f}\n")
-        f.write(f"CIDE-D : {cider_d:.4f}\n")
+        f.write(f"CIDEr-D : {cider_d:.4f}\n")
 
 # ==========================================
 # [메인] 메뉴 선택창
