@@ -10,10 +10,10 @@ import sys
 import subprocess
 import shutil
 
-# [중요] Kaggle 인증키 위치 설정
+# Kaggle API 설정: 현재 작업 디렉토리에서 kaggle.json 탐색
 os.environ['KAGGLE_CONFIG_DIR'] = os.getcwd()
 
-# 토큰화 데이터 다운로드
+# NLTK 토크나이저 데이터 다운로드
 nltk.download('punkt', quiet=True)
 nltk.download('punkt_tab', quiet=True)
 
@@ -75,6 +75,7 @@ class FlickrDataset(Dataset):
         try:
             img = Image.open(img_path).convert("RGB")
         except:
+            # 이미지 로드 실패 시 더미 이미지 반환
             img = Image.new('RGB', (224, 224), color='white')
 
         if self.transform is not None:
@@ -99,34 +100,33 @@ class MyCollate:
         return imgs, targets, img_ids
 
 # --------------------------------------------------------
-# [Helper] 스마트 경로 탐색 함수
+# [Helper] 파일 경로 탐색 유틸리티
 # --------------------------------------------------------
 def find_flickr30k_files(base_dir):
     """
-    폴더를 뒤져서 results.csv와 이미지가 잔뜩 든 폴더를 찾아냅니다.
+    지정된 디렉토리 하위를 재귀적으로 탐색하여 
+    results.csv 파일과 이미지가 포함된 디렉토리 경로를 반환합니다.
     """
     found_csv = None
     found_img_dir = None
     
-    # os.walk로 모든 하위 폴더 탐색
     for root, dirs, files in os.walk(base_dir):
-        # 1. CSV 찾기
+        # 1. CSV 파일 탐색
         if "results.csv" in files:
             found_csv = os.path.join(root, "results.csv")
         
-        # 2. 이미지 폴더 찾기 (jpg가 100장 이상 있는 곳을 이미지 폴더로 간주)
+        # 2. 이미지 디렉토리 탐색 (jpg 파일 100개 이상 포함 시 유효한 폴더로 간주)
         jpg_count = len([f for f in files if f.lower().endswith(".jpg")])
         if jpg_count > 100:
             found_img_dir = root
             
-        # 둘 다 찾았으면 중단
         if found_csv and found_img_dir:
             break
             
     return found_img_dir, found_csv
 
 # --------------------------------------------------------
-# [자동화 함수 1] Flickr8k 준비 (기존 유지)
+# [Data Prep] Flickr8k 데이터셋 준비
 # --------------------------------------------------------
 def prepare_flickr8k():
     BASE_DIR = "./student_data/data/flickr8k"
@@ -139,6 +139,7 @@ def prepare_flickr8k():
     print(f"\n🚀 [Flickr8k 자동 다운로드] 경로: {BASE_DIR}")
     if not os.path.exists(BASE_DIR): os.makedirs(BASE_DIR)
 
+    # 1. 데이터 다운로드 (Kaggle)
     if not os.path.exists(IMAGE_DIR):
         print("⬇️  Kaggle에서 데이터 받는 중 (8k)...")
         if not os.path.exists('kaggle.json'):
@@ -146,11 +147,12 @@ def prepare_flickr8k():
 
         try: import kaggle
         except ImportError: subprocess.check_call([sys.executable, "-m", "pip", "install", "kaggle"])
+        
         os.chmod('kaggle.json', 0o600)
-
         cmd = f"kaggle datasets download -d adityajn105/flickr8k -p {BASE_DIR} --unzip"
         if os.system(cmd) != 0: sys.exit("❌ 다운로드 실패!")
 
+    # 2. 전처리 (CSV 변환)
     if not os.path.exists(TRAIN_CSV):
         print("🔨 CSV 변환 중...")
         txt_path = os.path.join(BASE_DIR, "captions.txt")
@@ -163,18 +165,21 @@ def prepare_flickr8k():
     return IMAGE_DIR, TRAIN_CSV
 
 # --------------------------------------------------------
-# [자동화 함수 2] Flickr30k 준비 (스마트 탐색 적용)
+# [Data Prep] Flickr30k 데이터셋 준비
 # --------------------------------------------------------
 def prepare_flickr30k():
+    """
+    Flickr30k 데이터셋의 경로를 확인하고, 필요 시 다운로드 및 전처리를 수행합니다.
+    """
     BASE_DIR = "./student_data/data/flickr30k"
     FINAL_TRAIN_CSV = os.path.join(BASE_DIR, "train.csv")
     
     print(f"\n🚀 [Flickr30k 준비] 기준 경로: {BASE_DIR}")
     
-    # 1. 일단 폴더 뒤져서 파일이 있나 확인
+    # 1. 파일 존재 여부 확인
     real_img_dir, raw_csv_path = find_flickr30k_files(BASE_DIR)
     
-    # 2. 파일이 없으면 다운로드 시도
+    # 2. 파일 부재 시 다운로드 수행
     if not real_img_dir or not raw_csv_path:
         print("🔍 파일이 감지되지 않아 다운로드를 시작합니다...")
         if not os.path.exists(BASE_DIR): os.makedirs(BASE_DIR)
@@ -186,18 +191,17 @@ def prepare_flickr30k():
         except ImportError: subprocess.check_call([sys.executable, "-m", "pip", "install", "kaggle"])
         os.chmod('kaggle.json', 0o600)
         
-        # BASE_DIR에 바로 다운로드
+        # BASE_DIR에 다운로드
         cmd = f"kaggle datasets download -d hsankesara/flickr-image-dataset -p {BASE_DIR} --unzip"
         if os.system(cmd) != 0: sys.exit("❌ 다운로드 실패!")
         
-        # 다운로드 후 다시 찾기
+        # 다운로드 후 재탐색
         real_img_dir, raw_csv_path = find_flickr30k_files(BASE_DIR)
         
         if not real_img_dir or not raw_csv_path:
             sys.exit("❌ 오류: 다운로드 후에도 데이터 파일(results.csv 또는 이미지폴더)을 찾을 수 없습니다.")
 
-    # 3. CSV 변환 (results.csv -> train.csv)
-    # 이미 변환된 파일이 있고 경로도 찾았으면 바로 리턴
+    # 3. 전처리 (CSV 변환 및 정제)
     if os.path.exists(FINAL_TRAIN_CSV) and os.path.exists(real_img_dir):
         return real_img_dir, FINAL_TRAIN_CSV
         
@@ -216,13 +220,13 @@ def prepare_flickr30k():
     return real_img_dir, FINAL_TRAIN_CSV
 
 # --------------------------------------------------------
-# [핵심] 병합 로더
+# [Factory] 학습용 데이터 로더 생성 (Base + Custom 병합)
 # --------------------------------------------------------
 def get_train_loader(config, transform):
     datasets = []
     all_captions = []
 
-    # 1. Base Dataset
+    # 1. Base 데이터셋 로드 (Flickr8k 또는 Flickr30k)
     dataset_type = getattr(config, 'DATASET_TYPE', 'Flickr8k')
     
     if dataset_type == 'Flickr30k':
@@ -239,7 +243,7 @@ def get_train_loader(config, transform):
     all_captions.extend(df_base.iloc[:, 1].tolist())
     print(f"   -> Base 데이터: {len(df_base)}장")
 
-    # 2. Custom Dataset
+    # 2. Custom 데이터셋 로드
     if os.path.exists(config.TRAIN_CSV_FILE):
         df_custom = pd.read_csv(config.TRAIN_CSV_FILE)
         if config.train_subset_size:
@@ -249,13 +253,13 @@ def get_train_loader(config, transform):
     else:
         print(f"⚠️ 경고: Custom 데이터({config.TRAIN_CSV_FILE})가 없습니다.")
 
-    # 3. 통합 Vocab
+    # 3. 통합 단어장(Vocabulary) 생성
     print("📚 통합 단어장(Vocab) 구축 중...")
     vocab = Vocabulary(freq_threshold=5)
     vocab.build_vocabulary(all_captions)
     print(f"✅ 전체 단어 개수: {len(vocab)}")
 
-    # 4. 병합
+    # 4. 데이터셋 병합 및 Loader 생성
     ds_base = FlickrDataset(
         base_img_dir, base_csv, vocab=vocab, transform=transform, 
         is_train=True, limit=config.train_subset_size
@@ -281,6 +285,7 @@ def get_train_loader(config, transform):
     return loader, vocab
 
 def get_val_loader(config, transform, vocab):
+    # 검증은 Custom 데이터셋을 기준으로 수행
     dataset = FlickrDataset(
         config.VAL_IMAGE_DIR, config.VAL_CSV_FILE, vocab=vocab, transform=transform, is_train=False
     )
