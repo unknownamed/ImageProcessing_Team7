@@ -33,7 +33,7 @@
   - CIDEr-D: 0.7508
 - 비고: FULL 학습 + 평가 소요 시간: 총 1h 33m
 
-### Exp 01) baseline1
+### Exp 01) baseline1_stepLR_s5_g05
 - 실험 날짜: 2025.12.19
 - 실행 장치: cuda
 - 학습 범위: FULL
@@ -52,7 +52,7 @@
   - epoch 11~15: lr = 1e-4
   - FULL 학습 + 평가 소요 시간: 총 2h 25m
 
-### Exp 02) baseline1
+### Exp 02) baseline1stepLR_s5_g08
 - 실험 날짜: 2025.12.19
 - 실행 장치: cuda
 - 학습 범위: FULL
@@ -60,7 +60,6 @@
   - ./saved_models/encoder_baseline1_stepLR_s5_g08.pth
   - ./saved_models/decoder_baseline1_stepLR_s5_g08.pth
   - ./results/generated_baseline1_stepLR_s5_g08.csv
-  - ./results/group_analysis_report.png
 - 결과:
   - BLEU-4: 0.1222
   - METEOR: 0.3264
@@ -71,3 +70,21 @@
   - epoch 6~10: lr = 1.6e-4
   - epoch 11~15: lr = 1.28e-4
   - FULL 학습 + 평가 소요 시간: 총 1h 51m
+- --
+# BaseLine v2
+모델 구조 (EVA encoder + 기존과 동일)
+### Exp 0) baseline2
+- 실험 날짜: 2025.12.20
+- 실행 장치: cuda
+- 학습 범위: FULL
+- 결과물: 
+  - ./saved_models/encoder_baseline2.pth
+  - ./saved_models/decoder_baseline2.pth
+  - ./results/generated_baseline2.csv
+- 결과:
+  - BLEU-4: 0.1590
+  - METEOR: 0.3863
+  - CIDEr-D: 1.0616
+- 비고: 
+  - StepLR: OFF
+  - 학습률 baseline1 exp0과 동일하게 4e-4로 동일하게 비교

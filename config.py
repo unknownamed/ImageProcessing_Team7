@@ -19,7 +19,7 @@ class Config:
     attention_dim = 256
     decoder_dim = 512
     dropout = 0.5
-    batch_size = 16
+    batch_size = 32
     num_epochs = 15       # 테스트용으로 1 Epoch만 수행
     learning_rate = 4e-4
     image_size = 224
