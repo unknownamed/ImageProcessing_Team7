@@ -10,7 +10,7 @@ import sys
 import subprocess
 import shutil
 
-# [중요] Kaggle 인증키(kaggle.json)를 현재 폴더에서 찾도록 설정
+# [중요] Kaggle 인증키 위치 설정
 os.environ['KAGGLE_CONFIG_DIR'] = os.getcwd()
 
 # 토큰화 데이터 다운로드
@@ -99,6 +99,33 @@ class MyCollate:
         return imgs, targets, img_ids
 
 # --------------------------------------------------------
+# [Helper] 스마트 경로 탐색 함수
+# --------------------------------------------------------
+def find_flickr30k_files(base_dir):
+    """
+    폴더를 뒤져서 results.csv와 이미지가 잔뜩 든 폴더를 찾아냅니다.
+    """
+    found_csv = None
+    found_img_dir = None
+    
+    # os.walk로 모든 하위 폴더 탐색
+    for root, dirs, files in os.walk(base_dir):
+        # 1. CSV 찾기
+        if "results.csv" in files:
+            found_csv = os.path.join(root, "results.csv")
+        
+        # 2. 이미지 폴더 찾기 (jpg가 100장 이상 있는 곳을 이미지 폴더로 간주)
+        jpg_count = len([f for f in files if f.lower().endswith(".jpg")])
+        if jpg_count > 100:
+            found_img_dir = root
+            
+        # 둘 다 찾았으면 중단
+        if found_csv and found_img_dir:
+            break
+            
+    return found_img_dir, found_csv
+
+# --------------------------------------------------------
 # [자동화 함수 1] Flickr8k 준비 (기존 유지)
 # --------------------------------------------------------
 def prepare_flickr8k():
@@ -119,8 +146,8 @@ def prepare_flickr8k():
 
         try: import kaggle
         except ImportError: subprocess.check_call([sys.executable, "-m", "pip", "install", "kaggle"])
-        
         os.chmod('kaggle.json', 0o600)
+
         cmd = f"kaggle datasets download -d adityajn105/flickr8k -p {BASE_DIR} --unzip"
         if os.system(cmd) != 0: sys.exit("❌ 다운로드 실패!")
 
@@ -136,91 +163,74 @@ def prepare_flickr8k():
     return IMAGE_DIR, TRAIN_CSV
 
 # --------------------------------------------------------
-# [자동화 함수 2] Flickr30k 준비 (구조 수정됨)
+# [자동화 함수 2] Flickr30k 준비 (스마트 탐색 적용)
 # --------------------------------------------------------
 def prepare_flickr30k():
-    """
-    구조:
-    ./student_data/data/flickr30k/images/results.csv
-    ./student_data/data/flickr30k/images/flickr30k_images/*.jpg
-    """
     BASE_DIR = "./student_data/data/flickr30k"
-    DOWNLOAD_DIR = os.path.join(BASE_DIR, "images") # 다운로드가 풀리는 곳
-    
-    # 실제 이미지가 들어있는 최종 폴더
-    REAL_IMAGE_DIR = os.path.join(DOWNLOAD_DIR, "flickr30k_images")
-    
-    # 우리가 생성할 학습용 CSV (BASE_DIR에 깔끔하게 저장)
     FINAL_TRAIN_CSV = os.path.join(BASE_DIR, "train.csv")
-
-    # 이미 준비가 다 되어 있으면 경로 반환
-    if os.path.exists(REAL_IMAGE_DIR) and os.path.exists(FINAL_TRAIN_CSV):
-        return REAL_IMAGE_DIR, FINAL_TRAIN_CSV
-
-    print(f"\n🚀 [Flickr30k 준비] 경로: {BASE_DIR}")
-    if not os.path.exists(BASE_DIR): os.makedirs(BASE_DIR)
-
-    # 1. 다운로드 (이미지 폴더가 없으면)
-    if not os.path.exists(REAL_IMAGE_DIR):
-        print("⬇️  Kaggle에서 데이터 받는 중 (30k)...")
+    
+    print(f"\n🚀 [Flickr30k 준비] 기준 경로: {BASE_DIR}")
+    
+    # 1. 일단 폴더 뒤져서 파일이 있나 확인
+    real_img_dir, raw_csv_path = find_flickr30k_files(BASE_DIR)
+    
+    # 2. 파일이 없으면 다운로드 시도
+    if not real_img_dir or not raw_csv_path:
+        print("🔍 파일이 감지되지 않아 다운로드를 시작합니다...")
+        if not os.path.exists(BASE_DIR): os.makedirs(BASE_DIR)
+        
         if not os.path.exists('kaggle.json'):
             sys.exit("❌ 오류: 프로젝트 폴더에 'kaggle.json' 파일이 없습니다!")
-
+            
         try: import kaggle
         except ImportError: subprocess.check_call([sys.executable, "-m", "pip", "install", "kaggle"])
-        
         os.chmod('kaggle.json', 0o600)
         
-        # 퐁치님 구조에 맞춰 DOWNLOAD_DIR에 다운로드
-        cmd = f"kaggle datasets download -d hsankesara/flickr-image-dataset -p {DOWNLOAD_DIR} --unzip"
+        # BASE_DIR에 바로 다운로드
+        cmd = f"kaggle datasets download -d hsankesara/flickr-image-dataset -p {BASE_DIR} --unzip"
         if os.system(cmd) != 0: sys.exit("❌ 다운로드 실패!")
-
-    # 2. CSV 변환
-    if not os.path.exists(FINAL_TRAIN_CSV):
-        print("🔨 CSV 변환 중 (30k)...")
         
-        # 퐁치님이 말씀하신 구조: images 폴더 안에 results.csv가 있음
-        raw_csv_path = os.path.join(DOWNLOAD_DIR, "results.csv")
+        # 다운로드 후 다시 찾기
+        real_img_dir, raw_csv_path = find_flickr30k_files(BASE_DIR)
         
-        if not os.path.exists(raw_csv_path):
-            # 혹시 몰라 BASE_DIR에서도 찾아봄
-            raw_csv_path_alt = os.path.join(BASE_DIR, "results.csv")
-            if os.path.exists(raw_csv_path_alt):
-                raw_csv_path = raw_csv_path_alt
-            else:
-                sys.exit(f"❌ 오류: results.csv를 찾을 수 없습니다. ({raw_csv_path})")
+        if not real_img_dir or not raw_csv_path:
+            sys.exit("❌ 오류: 다운로드 후에도 데이터 파일(results.csv 또는 이미지폴더)을 찾을 수 없습니다.")
 
-        try:
-            df = pd.read_csv(raw_csv_path, sep='|', on_bad_lines='skip', engine='python')
-        except:
-            df = pd.read_csv(raw_csv_path, sep='|', error_bad_lines=False, engine='python')
-            
-        df.columns = [c.strip() for c in df.columns]
-        df = df[['image_name', 'comment']].dropna()
-        df.rename(columns={'image_name': 'image', 'comment': 'caption'}, inplace=True)
+    # 3. CSV 변환 (results.csv -> train.csv)
+    # 이미 변환된 파일이 있고 경로도 찾았으면 바로 리턴
+    if os.path.exists(FINAL_TRAIN_CSV) and os.path.exists(real_img_dir):
+        return real_img_dir, FINAL_TRAIN_CSV
         
-        # 최종 CSV 저장
-        df.to_csv(FINAL_TRAIN_CSV, index=False)
-        print(f"✅ Flickr30k CSV 생성 완료: {FINAL_TRAIN_CSV}")
-
-    return REAL_IMAGE_DIR, FINAL_TRAIN_CSV
+    print(f"🔨 CSV 변환 중 (원본: {os.path.basename(raw_csv_path)})...")
+    try:
+        df = pd.read_csv(raw_csv_path, sep='|', on_bad_lines='skip', engine='python')
+    except:
+        df = pd.read_csv(raw_csv_path, sep='|', error_bad_lines=False, engine='python')
+        
+    df.columns = [c.strip() for c in df.columns]
+    df = df[['image_name', 'comment']].dropna()
+    df.rename(columns={'image_name': 'image', 'comment': 'caption'}, inplace=True)
+    df.to_csv(FINAL_TRAIN_CSV, index=False)
+    
+    print(f"✅ Flickr30k 준비 완료! (이미지 경로: {real_img_dir})")
+    return real_img_dir, FINAL_TRAIN_CSV
 
 # --------------------------------------------------------
-# [핵심] 병합 로더 (Base Data + Custom Data)
+# [핵심] 병합 로더
 # --------------------------------------------------------
 def get_train_loader(config, transform):
     datasets = []
     all_captions = []
 
-    # 1. Base Dataset 선택
+    # 1. Base Dataset
     dataset_type = getattr(config, 'DATASET_TYPE', 'Flickr8k')
     
     if dataset_type == 'Flickr30k':
         base_img_dir, base_csv = prepare_flickr30k()
-        print("📦 [Base] Flickr30k 데이터셋 로드")
+        print("📦 [Base] Flickr30k 선택됨")
     else:
         base_img_dir, base_csv = prepare_flickr8k()
-        print("📦 [Base] Flickr8k 데이터셋 로드")
+        print("📦 [Base] Flickr8k 선택됨")
 
     df_base = pd.read_csv(base_csv)
     if config.train_subset_size:
@@ -271,7 +281,6 @@ def get_train_loader(config, transform):
     return loader, vocab
 
 def get_val_loader(config, transform, vocab):
-    # 검증은 '교수님이 주신 데이터'로만
     dataset = FlickrDataset(
         config.VAL_IMAGE_DIR, config.VAL_CSV_FILE, vocab=vocab, transform=transform, is_train=False
     )
