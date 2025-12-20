@@ -154,7 +154,7 @@ def eval_mode(transform, vocab, experiment_tag):
                 })
             
             # [테스트용] 100장만 하고 중단
-            if i >= 100: break 
+            #if i >= 100: break
 
     # [추가 기능 구현] 루프 종료 후, 수집된 5장의 결과를 하나의 이미지 파일로 병합하여 즉시 띄움
     if visualization_results:
@@ -189,7 +189,7 @@ def eval_mode(transform, vocab, experiment_tag):
         f.write(f"TAG: {experiment_tag}\n")
         f.write(f"BLEU-4   : {bleu4:.4f}\n")
         f.write(f"METEOR   : {meteor:.4f}\n")
-        f.write(f"CIDE-D : {cider_d:.4f}\n")
+        f.write(f"CIDEr-D : {cider_d:.4f}\n")
 
 # ==========================================
 # [메인] 메뉴 선택창
