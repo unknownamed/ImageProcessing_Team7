@@ -1,10 +1,12 @@
 # 이미지 캡셔닝 · 사진 한 장을 영어 문장으로
 
-영상처리 7조는 사진을 설명하는 문장을 생성하고, 모델을 바꾸면 설명의 품질이 어떻게 달라지는지 비교했습니다. 황대겸은 여러 문장 후보를 유지하는 **Beam Search**와 단어별로 모델이 주목한 영역을 표시하는 기능을 구현했습니다.
+사진을 입력하면 모델이 물체와 동작을 찾아 영어로 한 문장을 만듭니다. 영상처리 7조는 이미지 특징을 추출하는 모델을 바꿔 가며, 같은 평가 사진을 얼마나 잘 설명하는지 비교했습니다.
 
-<img src="https://raw.githubusercontent.com/unknownamed/unknownamed/295d053e6f4f40e1c72d8a934779e0228ec40daf/assets/image-processing-attention-demo.gif" width="680" alt="영어 설명이 생성될 때 단어별로 사진의 어느 영역에 주목하는지 보여주는 시연">
+문장을 만들 때는 다음 단어의 후보를 여러 개 유지합니다. 단어별로 사진의 어느 영역에 주목했는지도 겹쳐 볼 수 있어, 생성 문장과 이미지의 대응을 눈으로 확인할 수 있습니다.
 
-위 시연은 공개 사진 64장으로 별도 재학습한 모델의 동작입니다. 아래 수치는 팀의 원래 실험 결과입니다.
+<a href="docs/demo/walkthrough.mp4"><img src="docs/demo/walkthrough.gif" width="700" alt="공개 사진 64장으로 별도 학습한 시연 · 문장 생성과 단어별 Attention"></a>
+
+[시연 영상 재생 · MP4](docs/demo/walkthrough.mp4) · 공개 사진 64장으로 별도 학습한 시연 · 문장 생성과 단어별 Attention
 
 ## 모델을 바꾸면 문장이 얼마나 달라졌나요?
 
@@ -16,5 +18,11 @@
 비교한 네 설정에서 EVA-02가 세 지표 모두 가장 높았습니다. [네 설정의 실험 기록](experiments.md) · [설정별 생성 문장과 점수](results)
 
 [모델 구현](model.py) · [실행 진입점](main.py) · [황대겸의 구현 커밋](https://github.com/Pongchi/ImageProcessing_Team7/commit/de733d7d759147a2af515a2968b30650c12cb87d)
+
+## 저장된 결과부터 읽기
+
+[생성 문장 CSV](results/generated_baseline2.csv)에는 사진 파일명과 모델의 설명이 한 행씩 짝지어 있습니다. [EVA-02 점수](results/metrics_baseline2.txt)와 [기본 모델 점수](results/metrics_baseline1.txt)는 설치 없이 비교할 수 있습니다. 황대겸은 Beam Search와 단어별 Attention 시각화를 구현했습니다.
+
+모델을 다시 학습하려면 [설정](config.py)에 지정된 학습·검증 이미지와 CSV를 준비합니다. 평가 메뉴에서 기존 실험을 불러오려면 해당 체크포인트도 필요합니다. 공개 저장소를 내려받은 직후에는 위 시연과 저장된 결과로 동작을 확인할 수 있습니다.
 
 [팀 원본 저장소](https://github.com/Pongchi/ImageProcessing_Team7) · [기존 팀 README](https://github.com/unknownamed/ImageProcessing_Team7/blob/975d94a95ae53eaf753904e70ee60fe75cc395c4/README.md)
