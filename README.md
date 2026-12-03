@@ -8,6 +8,19 @@
 
 [시연 영상 재생 · MP4](https://cdn.jsdelivr.net/gh/unknownamed/ImageProcessing_Team7@e8a1905344eacdb2fd0ab181ac40cf97afc18d0a/docs/demo/walkthrough.mp4) · 공개 사진 64장으로 별도 학습한 시연 · 문장 생성과 단어별 Attention
 
+## 같은 자동차 사진에서 실제로 달라진 단어
+
+저장된 두 결과 CSV에서 `sports_car (154).jpg` 행을 나란히 보면 모델 점수만으로는 알 수 없는 차이가 보입니다.
+
+| 설정 | 저장된 생성 문장 |
+| --- | --- |
+| ResNet-101 기본 | *a red convertible sports car is displayed indoors in a brightly lit showroom , its polished body reflecting the lights* |
+| EVA-02 | *a red coupe is displayed indoors during the daytime .* |
+
+두 문장 모두 빨간 자동차와 실내 전시를 언급합니다. 첫 문장은 차체 반사와 조명을 덧붙였고, 두 번째 문장은 차종을 *coupe*라고 골랐습니다. 이것만으로 실제 차종이나 어느 설명이 더 정확한지는 판정할 수 없습니다. 아래 지표는 검증 사진 전체에서 기준 캡션과 비교한 결과입니다. [ResNet-101 생성 문장](results/generated_baseline1.csv) · [EVA-02 생성 문장](results/generated_baseline2.csv)
+
+**한 단어를 선택할 때 무엇을 보관하나요?** Beam Search는 부분 문장 여러 개를 유지하고 후보를 확장한 뒤 상위 후보를 고릅니다. 이때 단어만 옮기면 선택된 문장과 다른 후보의 강조 영역이 표시될 수 있습니다. 구현에서는 후보가 어느 이전 문장에서 왔는지에 따라 Attention 가중치 이력도 함께 옮기고, 종료 토큰이 나온 후보는 따로 보관합니다. 시연의 단어별 강조 화면은 이렇게 선택된 문장의 이력을 사용합니다. [후보 선택과 Attention 이력](model.py) · [시각화](utils.py)
+
 ## 모델을 바꾸면 문장이 얼마나 달라졌나요?
 
 ![세 지표에서 ResNet-101 기본 설정, 두 StepLR 설정과 EVA-02의 점수를 비교한 점도표](docs/demo/caption-metrics.png)
