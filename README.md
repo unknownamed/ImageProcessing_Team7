@@ -4,7 +4,7 @@
 
 문장을 만들 때는 다음 단어의 후보를 여러 개 유지합니다. 단어별로 사진의 어느 영역에 주목했는지도 겹쳐 볼 수 있어, 생성 문장과 이미지의 대응을 눈으로 확인할 수 있습니다.
 
-<a href="https://cdn.jsdelivr.net/gh/unknownamed/ImageProcessing_Team7@e8a1905344eacdb2fd0ab181ac40cf97afc18d0a/docs/demo/walkthrough.mp4"><img src="docs/demo/walkthrough.gif" width="700" alt="공개 사진 64장으로 별도 학습한 시연 · 문장 생성과 단어별 Attention"></a>
+<img src="docs/demo/walkthrough.gif" width="700" alt="공개 사진 64장으로 별도 학습한 시연 · 문장 생성과 단어별 Attention">
 
 [시연 영상 재생 · MP4](https://cdn.jsdelivr.net/gh/unknownamed/ImageProcessing_Team7@e8a1905344eacdb2fd0ab181ac40cf97afc18d0a/docs/demo/walkthrough.mp4) · 공개 사진 64장으로 별도 학습한 시연 · 문장 생성과 단어별 Attention
 
