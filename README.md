@@ -10,12 +10,18 @@
 
 ## 모델을 바꾸면 문장이 얼마나 달라졌나요?
 
-| 팀 실험 | BLEU-4 ↑ | METEOR ↑ | CIDEr-D ↑ |
+![세 지표에서 ResNet-101 기본 설정, 두 StepLR 설정과 EVA-02의 점수를 비교한 점도표](docs/demo/caption-metrics.png)
+
+**그림 1. 같은 검증 사진 3,000장에 대한 캡션 평가.** 각 표식은 해당 설정에서 저장한 점수입니다. 세 패널은 지표별 눈금을 사용하며, 오른쪽일수록 점수가 높습니다. StepLR 두 행은 ResNet-101의 학습률을 5에폭마다 각각 0.5배와 0.8배로 줄인 실험입니다.
+
+| 설정 | BLEU-4 | METEOR | CIDEr-D |
 | --- | ---: | ---: | ---: |
-| ResNet-101 기본 설정 | 0.1228 | 0.3262 | 0.7508 |
+| ResNet-101 | 0.1228 | 0.3262 | 0.7508 |
+| ResNet-101 · StepLR (γ = 0.5) | 0.1196 | 0.3243 | 0.7282 |
+| ResNet-101 · StepLR (γ = 0.8) | 0.1222 | 0.3264 | 0.7493 |
 | EVA-02 | 0.1590 | 0.3863 | 1.0616 |
 
-비교한 네 설정에서 EVA-02가 세 지표 모두 가장 높았습니다. [네 설정의 실험 기록](experiments.md) · [설정별 생성 문장과 점수](results)
+비교한 네 설정에서 EVA-02가 세 지표 모두 가장 높았습니다. [그림 PDF](docs/demo/caption-metrics.pdf) · [네 설정의 실험 기록](experiments.md) · [설정별 생성 문장과 점수](results)
 
 [모델 구현](model.py) · [실행 진입점](main.py) · [황대겸의 구현 커밋](https://github.com/Pongchi/ImageProcessing_Team7/commit/de733d7d759147a2af515a2968b30650c12cb87d)
 
